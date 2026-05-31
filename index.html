@@ -994,6 +994,8 @@ function buildApprovalDescription(approval) {
     }
     desc += `📝 사유: ${d.reason || "-"}`;
   } else if (formId === "EXPENSE") {
+    desc += `🛒 프로젝트: ${d.pjCode || "-"}\n`;
+    desc += `🗂 예산계정: ${d.budgetAcct || "-"}\n`;
     desc += `💵 지출 구분: ${d.expenseType || "-"}\n`;
     desc += `💰 금액: ${fmtMoney(d.amount)} 원\n`;
     desc += `🏢 거래처: ${d.vendor || "-"}\n`;
@@ -1001,6 +1003,7 @@ function buildApprovalDescription(approval) {
     desc += `📝 사유: ${d.reason || "-"}`;
   } else if (formId === "PURCHASE_REQUEST") {
     desc += `🛒 프로젝트: ${d.pjCode || "-"}\n`;
+    desc += `🗂 예산계정: ${d.budgetAcct || "-"}\n`;
     desc += `💰 총 금액: ${fmtMoney(d.totalAmount)} 원\n`;
     desc += `🏢 거래처: ${d.vendor || "-"}\n`;
     desc += `📅 필요시점: ${d.dueDate || "-"}\n`;
@@ -1008,10 +1011,13 @@ function buildApprovalDescription(approval) {
   } else if (formId === "QUOTE_APPROVAL") {
     desc += `💼 고객사: ${d.customer || "-"}\n`;
     desc += `📋 프로젝트: ${d.pjCode || "-"}\n`;
+    desc += `🗂 예산계정: ${d.budgetAcct || "-"}\n`;
     desc += `💰 견적 금액: ${fmtMoney(d.quoteAmount)} 원\n`;
     desc += `📊 할인율: ${d.discount || "0"}%\n`;
     desc += `📦 제품/서비스: ${d.items || "-"}`;
   } else if (formId === "BIZ_TRIP") {
+    desc += `🛒 프로젝트: ${d.pjCode || "-"}\n`;
+    desc += `🗂 예산계정: ${d.budgetAcct || "-"}\n`;
     desc += `✈️ 출장 구분: ${d.tripType || "-"}\n`;
     desc += `📍 출장지: ${d.tripLocation || "-"}\n`;
     desc += `📆 기간: ${d.tripStart} ~ ${d.tripEnd} (${d.tripDays || "-"}일)\n`;
@@ -2080,6 +2086,19 @@ function openComposeModal() {
   setTimeout(() => { updateApprovalLine(); renderCCList(); }, 100);
 }
 
+// 프로젝트 예산계정 표준 6종 (PM 예산통제용 — 회계 비용과목과 별개)
+const BUDGET_ACCOUNTS = ["재료비","외주비","노무비","출장비","경비","판관비"];
+function budgetAcctField(selected){
+  return `
+    <div class="fg">
+      <label class="fl">예산계정<span class="req">*</span></label>
+      <select class="ss" id="f_budgetAcct" onchange="composeState.formData.budgetAcct=this.value">
+        <option value="">선택</option>
+        ${BUDGET_ACCOUNTS.map(a=>`<option value="${a}" ${selected===a?"selected":""}>${a}</option>`).join("")}
+      </select>
+    </div>`;
+}
+
 function renderComposeForm() {
   const f = composeState;
   let formHtml = "";
@@ -2169,6 +2188,13 @@ function renderComposeForm() {
     formHtml = `
       <div class="row2">
         <div class="fg">
+          <label class="fl">프로젝트 코드<span class="req">*</span></label>
+          <input type="text" class="si" id="f_pjCode" placeholder="예: BM26005" value="${escHtml(f.formData.pjCode||'')}" onchange="composeState.formData.pjCode=this.value">
+        </div>
+        ${budgetAcctField(f.formData.budgetAcct)}
+      </div>
+      <div class="row2">
+        <div class="fg">
           <label class="fl">지출 구분<span class="req">*</span></label>
           <select class="ss" id="f_expenseType" onchange="composeState.formData.expenseType=this.value">
             <option value="">선택</option>
@@ -2224,9 +2250,12 @@ function renderComposeForm() {
         </div>
       </div>
       <div style="font-size:12px;color:var(--p);margin:-6px 0 12px;padding:8px;background:var(--pd);border-radius:6px">📦 Phase 2: 구매모듈 PR 데이터 자동 연동 예정</div>
-      <div class="fg">
-        <label class="fl">총 금액 (원)<span class="req">*</span></label>
-        <input type="number" class="si" id="f_totalAmount" placeholder="0" value="${f.formData.totalAmount||''}" onchange="composeState.formData.totalAmount=this.value">
+      <div class="row2">
+        ${budgetAcctField(f.formData.budgetAcct)}
+        <div class="fg">
+          <label class="fl">총 금액 (원)<span class="req">*</span></label>
+          <input type="number" class="si" id="f_totalAmount" placeholder="0" value="${f.formData.totalAmount||''}" onchange="composeState.formData.totalAmount=this.value">
+        </div>
       </div>
       <div class="row2">
         <div class="fg">
@@ -2257,14 +2286,15 @@ function renderComposeForm() {
       </div>
       <div style="font-size:12px;color:var(--p);margin:-6px 0 12px;padding:8px;background:var(--pd);border-radius:6px">📦 Phase 2: 영업모듈 견적 데이터 자동 연동 예정</div>
       <div class="row2">
+        ${budgetAcctField(f.formData.budgetAcct)}
         <div class="fg">
           <label class="fl">견적 금액 (원)<span class="req">*</span></label>
           <input type="number" class="si" id="f_quoteAmount" placeholder="0" value="${f.formData.quoteAmount||''}" onchange="composeState.formData.quoteAmount=this.value">
         </div>
-        <div class="fg">
-          <label class="fl">할인율 (%)</label>
-          <input type="number" step="0.1" class="si" id="f_discount" placeholder="0" value="${f.formData.discount||''}" onchange="composeState.formData.discount=this.value">
-        </div>
+      </div>
+      <div class="fg">
+        <label class="fl">할인율 (%)</label>
+        <input type="number" step="0.1" class="si" id="f_discount" placeholder="0" value="${f.formData.discount||''}" onchange="composeState.formData.discount=this.value">
       </div>
       <div class="fg">
         <label class="fl">제품/서비스 내역<span class="req">*</span></label>
@@ -2288,9 +2318,13 @@ function renderComposeForm() {
           </select>
         </div>
         <div class="fg">
-          <label class="fl">관련 프로젝트</label>
-          <input type="text" class="si" id="f_project" placeholder="예: 초격차프로젝트" value="${escHtml(f.formData.project||'')}" onchange="composeState.formData.project=this.value">
+          <label class="fl">프로젝트 코드</label>
+          <input type="text" class="si" id="f_pjCode" placeholder="예: BM26005" value="${escHtml(f.formData.pjCode||'')}" onchange="composeState.formData.pjCode=this.value">
         </div>
+      </div>
+      <div class="row2">
+        ${budgetAcctField(f.formData.budgetAcct || "출장비")}
+        <div class="fg"></div>
       </div>
       <div class="row2">
         <div class="fg">
@@ -3909,14 +3943,14 @@ async function submitApproval() {
     if (!d.vacationType || !d.startDate || !d.endDate || !d.reason) { toast("필수 항목을 모두 입력하세요", "warn"); return; }
     if (d.vacationType === "반차" && (!d.halfStart || !d.halfEnd)) { toast("반차 시간대를 선택하세요", "warn"); return; }
   } else if (f === "EXPENSE") {
-    if (!d.expenseType || !d.amount || !d.vendor || !d.reason) { toast("필수 항목을 모두 입력하세요", "warn"); return; }
+    if (!d.pjCode || !d.budgetAcct || !d.expenseType || !d.amount || !d.vendor || !d.reason) { toast("필수 항목을 모두 입력하세요 (프로젝트/예산계정 포함)", "warn"); return; }
   } else if (f === "PURCHASE_REQUEST") {
-    if (!d.totalAmount || !d.reason) { toast("필수 항목을 모두 입력하세요", "warn"); return; }
+    if (!d.budgetAcct || !d.totalAmount || !d.reason) { toast("필수 항목을 모두 입력하세요 (예산계정 포함)", "warn"); return; }
   } else if (f === "QUOTE_APPROVAL") {
-    if (!d.customer || !d.quoteAmount || !d.items) { toast("필수 항목을 모두 입력하세요", "warn"); return; }
+    if (!d.budgetAcct || !d.customer || !d.quoteAmount || !d.items) { toast("필수 항목을 모두 입력하세요 (예산계정 포함)", "warn"); return; }
   } else if (f === "BIZ_TRIP") {
-    if (!d.tripType || !d.tripStart || !d.tripEnd || !d.tripLocation || !d.tripPurpose) {
-      toast("필수 항목을 모두 입력하세요 (출장구분/일자/출장지/목적)", "warn"); return;
+    if (!d.budgetAcct || !d.tripType || !d.tripStart || !d.tripEnd || !d.tripLocation || !d.tripPurpose) {
+      toast("필수 항목을 모두 입력하세요 (예산계정/출장구분/일자/출장지/목적)", "warn"); return;
     }
   } else if (f === "BIZ_TRIP_REPORT") {
     if (!d.tripStart || !d.tripEnd || !d.tripLocation || !d.activities || !d.results) {
@@ -4125,6 +4159,10 @@ function renderFormDetail(a) {
   } else if (a.formId === "EXPENSE") {
     return `
       <div class="row2">
+        <div><strong>프로젝트:</strong> ${escHtml(d.pjCode||"-")}</div>
+        <div><strong>예산계정:</strong> ${escHtml(d.budgetAcct||"-")}</div>
+      </div>
+      <div class="row2" style="margin-top:8px">
         <div><strong>지출 구분:</strong> ${escHtml(d.expenseType||"-")}</div>
         <div><strong>지출일:</strong> ${escHtml(d.expenseDate||"-")}</div>
       </div>
@@ -4274,7 +4312,11 @@ function renderFormDetail(a) {
       </div>
       <div class="row2" style="margin-top:8px">
         <div><strong>출장지:</strong> ${escHtml(d.tripLocation||"-")}</div>
-        <div><strong>프로젝트:</strong> ${escHtml(d.project||"-")}</div>
+        <div><strong>프로젝트:</strong> ${escHtml(d.pjCode||d.project||"-")}</div>
+      </div>
+      <div class="row2" style="margin-top:8px">
+        <div><strong>예산계정:</strong> ${escHtml(d.budgetAcct||"-")}</div>
+        <div></div>
       </div>
       <div style="margin-top:8px"><strong>출장 목적:</strong><br>${escHtml(d.tripPurpose||"").replace(/\n/g,"<br>")}</div>
       <div style="margin-top:8px"><strong>출장자:</strong><br>${escHtml(d.travelers||"-").replace(/\n/g,"<br>")}</div>
