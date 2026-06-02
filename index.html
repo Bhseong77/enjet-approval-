@@ -247,6 +247,15 @@ body{font-family:var(--s);background:var(--bg);color:var(--t);font-size:16px}
 </head>
 <body>
 
+<style>
+/* iframe 임베드 모드: ?embed=1 — 사이드바/헤더 숨기고 모달만 */
+body.embed-mode { background: transparent; }
+body.embed-mode #ml, body.embed-mode #lm { display: none !important; }
+body.embed-mode #modalCompose { display: flex !important; background: transparent; }
+body.embed-mode #modalCompose .mbox { box-shadow: 0 4px 24px rgba(0,0,0,.12); }
+body.embed-mode #toastWrap { z-index: 99999; }
+</style>
+
 <!-- 로그인 -->
 <div class="lm" id="lm">
   <div class="lbox">
@@ -1663,6 +1672,70 @@ async function loadApprovals() {
 async function loadDrafts() {
   const data = await spReadJSON(APPR_DRAFT_PATH);
   drafts = (data && data.drafts) || [];
+}
+
+// ━━ 특정 ERP 전표를 바로 회계전표 작성 모달로 열기 (?voucher=전표번호 진입) ━━
+async function composeErpVoucher(voucherNo) {
+  if (!voucherNo) return;
+  try {
+    const r = await fetch(`${ERP_SERVER}/api/erp/pending-vouchers`, { cache: "no-store" });
+    if (!r.ok) throw new Error("서버 응답 " + r.status);
+    const j = await r.json();
+    const rows = (j && j.rows) || [];
+    const v = rows.find(x => x.erp_voucher_no === voucherNo);
+    if (!v) {
+      // 이미 소비됐거나 못찾음 → 초안함에 있는지 확인
+      const d = drafts.find(x => x.formData && x.formData.erp_voucher_no === voucherNo);
+      if (d) { await loadDraft(d.id); toast(`이미 가져온 전표입니다 (초안에서 엶)`, "info"); return; }
+      toast(`전표 ${voucherNo}를 찾을 수 없습니다 (이미 처리됨)`, "warn");
+      return;
+    }
+    const tmpl = { name: "회계전표(법인카드/매입계산서)", icon: "💳" };
+    composeState = {
+      id: newId("AP"),
+      formId: "ACCOUNTING_VOUCHER",
+      formName: tmpl.name,
+      formIcon: tmpl.icon,
+      title: `[ERP] ${v.voucherType || "매입세금계산서전표"} ${v.erp_vendor || ""} (${voucherNo})`,
+      drafter: myProfile ? {
+        email: myProfile["ID(email)"], name: myProfile["성명"], rank: myProfile["직급"],
+        dept: myProfile["부서"], team: myProfile["팀"] || ""
+      } : null,
+      formData: {
+        voucherType: v.voucherType || "매입세금계산서전표",
+        entryDate: v.entryDate || "",
+        accountUnit: v.accountUnit || "종사업장",
+        regDept: v.regDept || "",
+        totalDebit: v.totalDebit || "",
+        totalCredit: v.totalCredit || "",
+        items: v.items || "",
+        note: v.note || "",
+        erp_voucher_no: voucherNo,
+        erp_settle_no: v.erp_settle_no || "",
+        erp_project: v.erp_project || "",
+        erp_vendor: v.erp_vendor || ""
+      },
+      approvalLine: [],
+      ccList: (approvalLines["ACCOUNTING_VOUCHER"]?.ccs || []).map(c => ({...c})),
+      attachments: [],
+      urgency: "보통",
+      status: "작성중",
+      currentStep: 0,
+      fromErp: true,
+      createdAt: now(),
+      updatedAt: now()
+    };
+    // 서버 consume 통지 (중복 방지) — 모달 띄우고 백그라운드로
+    fetch(`${ERP_SERVER}/api/erp/pending-vouchers/consume`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voucher_no: voucherNo })
+    }).catch(() => {});
+    openComposeModal();
+    toast(`📥 ERP 전표 ${voucherNo} 불러옴 — 결재선 확인 후 상신하세요`, "success");
+  } catch (e) {
+    console.warn("ERP 전표 모달 오픈 실패:", e);
+    toast("ERP 서버 연결 실패: " + e.message, "error");
+  }
 }
 
 const saveApprovals = () => spWriteJSON(APPR_MASTER_PATH, { approvals, lastUpdate: now() });
@@ -4952,7 +5025,13 @@ async function downloadAttachment(path, name) {
 }
 
 // ━━ 모달 ━━
-function closeModal(id) { $(id).classList.remove("on"); }
+function closeModal(id) {
+  $(id).classList.remove("on");
+  // 임베드 모드에서 회계전표 모달 닫으면 부모(ERP 대시보드)에 알림 → iframe 닫기
+  if (id === "modalCompose" && document.body.classList.contains("embed-mode")) {
+    try { window.parent.postMessage({ type: "erp-voucher-modal-closed" }, "*"); } catch(e){}
+  }
+}
 
 // ━━ 재로딩 ━━
 async function reloadAll() {
@@ -5535,8 +5614,16 @@ async function onOK() {
     $("syncTxt").textContent = "✅ 동기화 완료";
     renderHome();
     updateInboxBadge();
-    // ERP 입고정산 전표 자동 픽업 (백그라운드, 실패해도 무시)
-    pickupErpVouchers(true).catch(() => {});
+    // URL ?voucher=전표번호 진입 → 해당 ERP 전표로 회계전표 모달 자동 오픈
+    const _qs = new URLSearchParams(location.search);
+    const _qv = _qs.get("voucher");
+    if (_qs.get("embed") === "1") document.body.classList.add("embed-mode");
+    if (_qv) {
+      composeErpVoucher(_qv).catch(() => {});
+    } else {
+      // 평소: ERP 전표 백그라운드 픽업 (초안함 적재)
+      pickupErpVouchers(true).catch(() => {});
+    }
   } catch (e) {
     $("syncDot").className = "dot err";
     $("syncTxt").textContent = "❌ 로드 실패";
