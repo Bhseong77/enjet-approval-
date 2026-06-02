@@ -404,7 +404,7 @@ body{font-family:var(--s);background:var(--bg);color:var(--t);font-size:16px}
       <!-- 📝 임시저장 -->
       <div class="page" id="page-draft">
         <div class="card">
-          <div class="ch"><div class="ct"><div class="ci">📝</div>임시저장함</div></div>
+          <div class="ch"><div class="ct"><div class="ci">📝</div>임시저장함</div><button class="btn" onclick="pickupErpVouchers(false)" style="margin-left:auto">📥 ERP 전표 가져오기</button></div>
           <div class="cb" id="draftList" style="padding:0">
             <div class="empty"><div class="empty-icon">📝</div>임시저장된 문서가 없습니다</div>
           </div>
@@ -743,6 +743,8 @@ const SCOPES = ["User.Read","Files.ReadWrite.All","Sites.ReadWrite.All","Chat.Re
 
 // ━━ 메일 서버 (Teams 알림 백엔드) ━━
 const MAIL_API_BASE = "https://enjet-mail-api.onrender.com";
+// ERP PC서버 (cloudflare 터널) — 입고정산 전표 픽업용. 터널 URL 바뀌면 여기 갱신.
+const ERP_SERVER = "https://crimes-march-requesting-ask.trycloudflare.com";
 const ENABLE_TEAMS_NOTIFICATION = true; // false로 하면 알림 끔
 
 // ━━ Teams Approvals API (Delegated 권한 방식) ━━
@@ -1665,6 +1667,91 @@ async function loadDrafts() {
 
 const saveApprovals = () => spWriteJSON(APPR_MASTER_PATH, { approvals, lastUpdate: now() });
 const saveDrafts = () => spWriteJSON(APPR_DRAFT_PATH, { drafts, lastUpdate: now() });
+
+// ━━ ERP 입고정산 분개전표 → 회계전표 초안 자동생성 ━━
+// 영림원에서 저장된 전표(pending_vouchers.json)를 픽업해 ACCOUNTING_VOUCHER draft로 만든다.
+async function pickupErpVouchers(silent = true) {
+  let picked = 0;
+  try {
+    const r = await fetch(`${ERP_SERVER}/api/erp/pending-vouchers`, { cache: "no-store" });
+    if (!r.ok) throw new Error("서버 응답 " + r.status);
+    const j = await r.json();
+    const rows = (j && j.rows) || [];
+    if (rows.length === 0) {
+      if (!silent) toast("픽업할 ERP 전표가 없습니다", "info");
+      return 0;
+    }
+    const consumed = [];
+    for (const v of rows) {
+      const vno = v.erp_voucher_no || "";
+      // 이미 같은 ERP 전표번호로 만든 초안/결재가 있으면 스킵 (중복방지)
+      const dup = drafts.some(d => d.formData && d.formData.erp_voucher_no === vno)
+               || approvals.some(a => a.formData && a.formData.erp_voucher_no === vno);
+      if (dup) { consumed.push(vno); continue; }
+
+      const tmpl = { name: "회계전표(법인카드/매입계산서)", icon: "💳" };
+      const draft = {
+        id: newId("AP"),
+        formId: "ACCOUNTING_VOUCHER",
+        formName: tmpl.name,
+        formIcon: tmpl.icon,
+        title: `[ERP] ${v.voucherType || "매입세금계산서전표"} ${v.erp_vendor || ""} (${vno})`,
+        drafter: myProfile ? {
+          email: myProfile["ID(email)"], name: myProfile["성명"], rank: myProfile["직급"],
+          dept: myProfile["부서"], team: myProfile["팀"] || ""
+        } : null,
+        formData: {
+          voucherType: v.voucherType || "매입세금계산서전표",
+          entryDate: v.entryDate || "",
+          accountUnit: v.accountUnit || "종사업장",
+          regDept: v.regDept || "",
+          totalDebit: v.totalDebit || "",
+          totalCredit: v.totalCredit || "",
+          items: v.items || "",
+          note: v.note || "",
+          // ERP 추적 메타 (중복방지/연계키)
+          erp_voucher_no: vno,
+          erp_settle_no: v.erp_settle_no || "",
+          erp_project: v.erp_project || "",
+          erp_vendor: v.erp_vendor || ""
+        },
+        approvalLine: [],
+        ccList: [],
+        attachments: [],
+        urgency: "보통",
+        status: "작성중",
+        currentStep: 0,
+        fromErp: true,
+        createdAt: now(),
+        updatedAt: now()
+      };
+      drafts.push(draft);
+      consumed.push(vno);
+      picked++;
+    }
+    if (picked > 0) await saveDrafts();
+    // 서버에 소비 통지 (consumed 처리 → 다음 픽업때 다시 안 나옴)
+    if (consumed.length > 0) {
+      try {
+        await fetch(`${ERP_SERVER}/api/erp/pending-vouchers/consume`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ voucher_nos: consumed })
+        });
+      } catch (e) { console.warn("consume 통지 실패:", e); }
+    }
+    if (picked > 0) {
+      toast(`📥 ERP 전표 ${picked}건 → 회계전표 초안 생성됨`, "success");
+      if (typeof renderDraftList === "function") renderDraftList();
+      if (typeof updateInboxBadge === "function") updateInboxBadge();
+    } else if (!silent) {
+      toast("새로 가져올 전표가 없습니다 (이미 처리됨)", "info");
+    }
+  } catch (e) {
+    console.warn("ERP 전표 픽업 실패:", e);
+    if (!silent) toast("ERP 서버 연결 실패: " + e.message, "error");
+  }
+  return picked;
+}
 
 // ━━ 양식 정의 ━━
 const FORM_CATEGORIES = [
@@ -5448,6 +5535,8 @@ async function onOK() {
     $("syncTxt").textContent = "✅ 동기화 완료";
     renderHome();
     updateInboxBadge();
+    // ERP 입고정산 전표 자동 픽업 (백그라운드, 실패해도 무시)
+    pickupErpVouchers(true).catch(() => {});
   } catch (e) {
     $("syncDot").className = "dot err";
     $("syncTxt").textContent = "❌ 로드 실패";
